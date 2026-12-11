@@ -1,0 +1,21 @@
+{
+  "name": "scholarsetu-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ScholarSetu API service",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.6.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "create-admin": "node scripts/create-admin.js",
+    "import:official-scholarships": "node scripts/import-official-scholarships.js",
+    "test:endpoints": "node scripts/test-endpoints.js",
+    "test": "node --test test/api.test.js test/firestore.test.js"
+  }
+}

@@ -23,6 +23,33 @@ Set `REACT_APP_API_BASE_URL` before starting the development server to use a dif
 npm run build
 ```
 
+## Deploy the backend to Render
+
+The backend is included in this repository under `backend/` so Render can
+build it from the same GitHub repository as the frontend. Create a **Web
+Service** in Render (not a Blueprint) connected to this repository, then set:
+
+- Root Directory: `backend`
+- Runtime: Node
+- Build Command: `npm ci`
+- Start Command: `npm start`
+- Instance Type: **Free** (`$0/month`, 512 MB RAM)
+- Health Check Path: `/api/health`
+
+In the service's **Environment** settings, add `NODE_ENV=production`,
+`FIREBASE_PROJECT_ID=<your Firebase project ID>`,
+`GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/service-account.json`, and
+`FRONTEND_ORIGINS=https://ysmathapathi.github.io`. Upload the Firebase service
+account JSON as a Render **Secret File** named `service-account.json`; never
+commit that file to Git. Grant that service account only the Firestore access
+the API needs.
+
+After the service deploys, set the GitHub repository Actions variable
+`REACT_APP_API_BASE_URL` to `https://<your-render-service>.onrender.com/api`
+and redeploy the GitHub Pages workflow. The API URL must include `/api`.
+Render's free web services sleep while idle, so the first request after a quiet
+period may take longer.
+
 ## GitHub Pages demo
 
 The GitHub Actions workflow deploys the site to
@@ -32,11 +59,9 @@ to **GitHub Actions**. The first deployment can also be started from the
 workflow's **Run workflow** button.
 
 The frontend uses hash-based routes so direct navigation works on GitHub Pages.
-To connect a deployed API, add a repository Actions variable named
-`REACT_APP_API_BASE_URL` with the API's HTTPS base URL (for example,
-`https://api.example.com/api`) before triggering a deployment. Without an API,
-the public interface can be demonstrated, but data, authentication, and
-account-only features will not work.
+The deployment uses the `REACT_APP_API_BASE_URL` Actions variable described
+above. Without an API, the public interface can be demonstrated, but data,
+authentication, and account-only features will not work.
 
 ## API integration
 
