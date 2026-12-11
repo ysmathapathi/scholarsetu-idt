@@ -31,7 +31,7 @@ jobs:
       - name: Build site
         run: npm run build
         env:
-          REACT_APP_API_BASE_URL: ${{ vars.REACT_APP_API_BASE_URL }}
+          REACT_APP_API_BASE_URL: ${{ vars.REACT_APP_API_BASE_URL || 'https://scholarsetu-api-lf7c.onrender.com/api' }}
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
