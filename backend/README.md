@@ -36,8 +36,9 @@ Set `NODE_ENV=production`, `FIREBASE_PROJECT_ID`, and
 service environment. Upload the Firebase service-account JSON as a Render
 Secret File named `service-account.json`; do not commit it. Set
 `FRONTEND_ORIGINS` to the exact deployed frontend origin (for GitHub Pages,
-`https://ysmathapathi.github.io`). After deployment, configure the frontend's
-`REACT_APP_API_BASE_URL` as `https://<your-render-service>.onrender.com/api`.
+`https://ysmathapathi.github.io`). The GitHub Pages workflow is configured for
+the current Render API URL; if that URL changes, set the repository Actions
+variable `REACT_APP_API_BASE_URL` to the new HTTPS API URL ending in `/api`.
 Free Render services sleep when idle, which can make the first request slow.
 
 Start the API:

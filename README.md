@@ -44,11 +44,11 @@ account JSON as a Render **Secret File** named `service-account.json`; never
 commit that file to Git. Grant that service account only the Firestore access
 the API needs.
 
-After the service deploys, set the GitHub repository Actions variable
-`REACT_APP_API_BASE_URL` to `https://<your-render-service>.onrender.com/api`
-and redeploy the GitHub Pages workflow. The API URL must include `/api`.
-Render's free web services sleep while idle, so the first request after a quiet
-period may take longer.
+The GitHub Pages workflow is configured to use the deployed API URL. If you
+change the Render service URL, set the GitHub repository Actions variable
+`REACT_APP_API_BASE_URL` to the new HTTPS URL ending in `/api`. Render's free
+web services sleep while idle, so the first request after a quiet period may
+take longer.
 
 ## GitHub Pages demo
 
