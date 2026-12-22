@@ -44,7 +44,7 @@ export async function request(path, options = {}) {
         : options.body,
     });
   } catch (error) {
-    throw new ApiError("Could not reach the ScholarSetu service. Check your connection and API configuration.", 0, error);
+    throw new ApiError("Could not reach the FundPath service. Check your connection and API configuration.", 0, error);
   }
 
   const text = await response.text();

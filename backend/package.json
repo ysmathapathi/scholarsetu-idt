@@ -1,9 +1,9 @@
 {
-  "name": "scholarsetu-backend",
+  "name": "fundpath-backend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "ScholarSetu API service",
+  "description": "FundPath API service",
   "engines": {
     "node": ">=22.13"
   },

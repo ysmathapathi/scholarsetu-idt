@@ -1,6 +1,6 @@
-# ScholarSetu backend
+# FundPath backend
 
-Node.js API for the ScholarSetu frontend, backed by Firebase Cloud Firestore.
+Node.js API for the FundPath frontend, backed by Firebase Cloud Firestore.
 The API is served under `/api`.
 
 ## Requirements and startup

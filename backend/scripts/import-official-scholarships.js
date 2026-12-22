@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hashToken } from "../src/credentials.js";
 import { createFirestoreStore } from "../src/firestore.js";
 
-const USER_AGENT = "ScholarSetuScholarshipIndexer/1.0";
+const USER_AGENT = "FundPathScholarshipIndexer/1.0";
 const REQUEST_DELAY_MS = Number(process.env.CRAWL_DELAY_MS || 1000);
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const SOURCES = {

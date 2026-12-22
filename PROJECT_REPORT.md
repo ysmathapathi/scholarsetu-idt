@@ -1,15 +1,15 @@
-# ScholarSetu Project Report
+# FundPath Project Report
 
-**Project:** ScholarSetu — Scholarship Discovery and Financial Assistance Frontend  
-**Project type:** Responsive web application frontend  
-**Technology:** React, Create React App, React Router  
-**Status:** Demonstration deployment on GitHub Pages  
-**Demonstration URL:** <https://ysmathapathi.github.io/scholarsetu-idt/>  
-**Report date:** 26 November 2026
+- **Project:** FundPath — Scholarship Discovery and Financial Assistance Frontend
+- **Project type:** Responsive web application frontend
+- **Technology:** React, Create React App, React Router
+- **Status:** Live deployment on GitHub Pages with a Render API
+- **Demonstration URL:** <https://ysmathapathi.github.io/scholarsetu-idt/>
+- **Report date:** 26 November 2026
 
 ## Abstract
 
-ScholarSetu is a web application frontend intended to make scholarship and
+FundPath is a web application frontend intended to make scholarship and
 financial-assistance opportunities easier to discover and understand. It
 provides public information pages and user interfaces for searching
 opportunities, reviewing eligibility information, managing a student profile,
@@ -17,20 +17,20 @@ tracking applications, and administering scholarship records.
 
 The application is implemented as a React single-page application. Its
 interface communicates with a separately hosted API for scholarship records,
-authentication, student services, and administration. The frontend is deployed
-to GitHub Pages for demonstration. Since a production API is not currently
-configured, the deployed public interface can be viewed, but data-driven,
-authentication, student, and administrative actions require a working backend.
+authentication, student services, and administration. The frontend is
+deployed to GitHub Pages and the API to Render. The public directory displays
+only published records; an administrator must review and publish verified
+scholarships before they appear.
 
 ## 1. Introduction
 
 Scholarship opportunities and their eligibility criteria are often published
 across different provider websites. Applicants may need to compare requirements,
 keep track of deadlines, and identify the correct official application process.
-ScholarSetu is designed as a central interface for organizing that discovery
+FundPath is designed as a central interface for organizing that discovery
 process and guiding users toward provider sources.
 
-ScholarSetu is an independent discovery tool, not a government portal. It does
+FundPath is an independent discovery tool, not a government portal. It does
 not make final eligibility or award decisions. Users should confirm current
 requirements with the provider and apply through the provider's official
 portal.
@@ -264,7 +264,7 @@ To connect a backend, define the repository Actions variable
 
 ## 14. Conclusion
 
-ScholarSetu provides a substantial frontend foundation for a scholarship
+FundPath provides a substantial frontend foundation for a scholarship
 discovery and financial-assistance service. It organizes public discovery,
 student workflows, and administrative tools into a responsive React
 application, and it is available as a static GitHub Pages demonstration.

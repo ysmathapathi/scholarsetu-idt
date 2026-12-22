@@ -888,6 +888,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const app = createApp({ store });
   const port = Number(process.env.PORT || 5000);
   app.listen(port, "0.0.0.0", () => {
-    console.log(`ScholarSetu Firestore API listening on port ${port}`);
+    console.log(`FundPath Firestore API listening on port ${port}`);
   });
 }

@@ -97,17 +97,17 @@ export function PublicHeader() {
   const { user, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  return <header className="public-header"><div className="header-inner"><Link className="brand" to="/" aria-label="ScholarSetu home"><span className="brand-mark">S</span>ScholarSetu</Link><button className="menu-toggle" aria-expanded={open} aria-label="Toggle navigation" onClick={() => setOpen(!open)}>☰</button><nav className={open ? "public-nav nav-open" : "public-nav"} aria-label="Main navigation"><NavLink to="/">Home</NavLink><NavLink to="/scholarships">Explore Scholarships</NavLink><NavLink to="/how-it-works">How It Works</NavLink><NavLink to="/about">About</NavLink>{user ? <><Link className="button button-secondary button-small" to="/dashboard">My account</Link><button className="text-button" onClick={async () => { await signOut(); navigate("/"); }}>Sign out</button></> : <><Link to="/login">Log in</Link><Link className="button button-primary button-small" to="/register">Create account</Link></>}</nav></div></header>;
+  return <header className="public-header"><div className="header-inner"><Link className="brand" to="/" aria-label="FundPath home"><span className="brand-mark">F</span>FundPath</Link><button className="menu-toggle" aria-expanded={open} aria-label="Toggle navigation" onClick={() => setOpen(!open)}>☰</button><nav className={open ? "public-nav nav-open" : "public-nav"} aria-label="Main navigation"><NavLink to="/">Home</NavLink><NavLink to="/scholarships">Explore Scholarships</NavLink><NavLink to="/how-it-works">How It Works</NavLink><NavLink to="/about">About</NavLink>{user ? <><Link className="button button-secondary button-small" to="/dashboard">My account</Link><button className="text-button" onClick={async () => { await signOut(); navigate("/"); }}>Sign out</button></> : <><Link to="/login">Log in</Link><Link className="button button-primary button-small" to="/register">Create account</Link></>}</nav></div></header>;
 }
 
 export function PublicFooter() {
-  return <footer className="public-footer"><div className="footer-inner"><div><Link className="brand" to="/"><span className="brand-mark">S</span>ScholarSetu</Link><p className="footer-note">Find the support that helps you move forward.</p></div><div className="footer-links"><Link to="/about">About</Link><Link to="/how-it-works">How it works</Link><Link to="/privacy">Privacy</Link><Link to="/contact">Contact</Link></div><p className="disclaimer">ScholarSetu is an independent discovery tool and is not a government portal. Always verify requirements and apply through the official provider.</p><small>© {new Date().getFullYear()} ScholarSetu</small></div></footer>;
+  return <footer className="public-footer"><div className="footer-inner"><div><Link className="brand" to="/"><span className="brand-mark">F</span>FundPath</Link><p className="footer-note">Find the support that helps you move forward.</p></div><div className="footer-links"><Link to="/about">About</Link><Link to="/how-it-works">How it works</Link><Link to="/privacy">Privacy</Link><Link to="/contact">Contact</Link></div><p className="disclaimer">FundPath is an independent discovery tool and is not a government portal. Always verify requirements and apply through the official provider.</p><small>© {new Date().getFullYear()} FundPath</small></div></footer>;
 }
 
 function Sidebar({ links, title, closeDrawer }) {
   const { signOut } = useAuth();
   const navigate = useNavigate();
-  return <aside className="app-sidebar"><Link to="/" className="brand"><span className="brand-mark">S</span>ScholarSetu</Link><p className="sidebar-label">{title}</p><nav aria-label={`${title} navigation`}>{links.map(([label, path]) => <NavLink key={path} to={path} end={path === "/admin" || path === "/dashboard"} onClick={closeDrawer}>{label}</NavLink>)}</nav><button className="sidebar-signout" onClick={async () => { await signOut(); navigate("/"); }}>Sign out</button></aside>;
+  return <aside className="app-sidebar"><Link to="/" className="brand"><span className="brand-mark">F</span>FundPath</Link><p className="sidebar-label">{title}</p><nav aria-label={`${title} navigation`}>{links.map(([label, path]) => <NavLink key={path} to={path} end={path === "/admin" || path === "/dashboard"} onClick={closeDrawer}>{label}</NavLink>)}</nav><button className="sidebar-signout" onClick={async () => { await signOut(); navigate("/"); }}>Sign out</button></aside>;
 }
 
 export function StudentAppShell({ children }) {
@@ -146,7 +146,7 @@ export function useAsyncAction() {
 }
 
 export function usePageTitle(title) {
-  useEffect(() => { document.title = title ? `${title} | ScholarSetu` : "ScholarSetu"; }, [title]);
+  useEffect(() => { document.title = title ? `${title} | FundPath` : "FundPath"; }, [title]);
 }
 
 export function useReturnTo() {

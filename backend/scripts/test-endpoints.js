@@ -618,7 +618,7 @@ try {
   const passed = results.filter((result) => result.pass).length;
   const failed = results.length - passed;
   const report = [
-    "ScholarSetu API endpoint test log",
+    "FundPath API endpoint test log",
     `Run ID: ${runId}`,
     `API base URL: ${apiBaseUrl}`,
     `Started: ${startedAt}`,
