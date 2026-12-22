@@ -7,21 +7,23 @@ The API is served under `/api`.
 
 - Node.js 22.13 or newer.
 - A Firebase project with Cloud Firestore enabled.
-- Firebase Admin credentials available through Application Default Credentials.
+- Firebase Admin service-account credentials available as a local JSON file.
 
-Install dependencies and configure the project:
+Install dependencies and configure the service-account path:
 
 ```powershell
 npm.cmd install
-$env:FIREBASE_PROJECT_ID = "your-firebase-project-id"
-$env:GOOGLE_APPLICATION_CREDENTIALS = "C:\secure\path\service-account.json"
+$env:FIREBASE_PROJECT_ID = "scholarsetu-idt"
+$env:FIREBASE_SERVICE_ACCOUNT_PATH = "C:\secure\path\service-account.json"
 ```
 
-Keep the service-account JSON outside the repository and never commit it. For
-local development, use a service account with the minimum Firestore access
-required by this service, or use Application Default Credentials from your
-development environment. For production, prefer the hosting platform's
-workload identity/Application Default Credentials over a downloaded key file.
+For local development, the backend also checks for `service-account.json` in
+its root directory if `FIREBASE_SERVICE_ACCOUNT_PATH` is unset. That filename
+is git-ignored; never commit the file or place its contents in source code.
+The service identity needs the minimum Firestore access required by this
+service. For Render, keep the credential in a Secret File and set
+`GOOGLE_APPLICATION_CREDENTIALS` to its path. `FIREBASE_PROJECT_ID` may be
+omitted; it defaults to the project ID in the service-account file.
 
 ## Render Web Service
 

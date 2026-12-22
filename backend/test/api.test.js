@@ -213,6 +213,61 @@ test("auth, profile matching, private student data, and admin publishing", async
   assert.equal(audit.body.items[0].action, "scholarship.created");
   assert.equal((await call("/admin/audit", { token: studentToken })).status, 403);
 
+  const discoveryId = hashToken("pending-review-discovery");
+  await store.create("discoveries", discoveryId, {
+    title: "Pending Review Award",
+    provider: "Review Foundation",
+    sourceUrl: "https://example.org/review-award",
+    state: "pending_review",
+    verificationStatus: "unknown",
+    discoveredAt: new Date().toISOString(),
+  });
+  const pending = await call("/admin/discovered", { token: adminToken });
+  assert.equal(pending.body.items.some((item) => item.id === discoveryId), true);
+
+  const approved = await call(`/admin/discovered/${discoveryId}/approve`, {
+    method: "POST",
+    token: adminToken,
+    body: {},
+  });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.ok, true);
+  assert.equal(typeof approved.body.scholarshipId, "string");
+  assert.equal((await call(`/admin/scholarships/${approved.body.scholarshipId}`, { token: adminToken })).body.scholarship.status, "draft");
+  assert.equal((await call(`/admin/discovered/${discoveryId}/approve`, {
+    method: "POST",
+    token: adminToken,
+    body: {},
+  })).status, 409);
+
+  const needsReview = await call("/admin/scholarships?status=needs_review", { token: adminToken });
+  assert.equal(needsReview.status, 200);
+  assert.equal(needsReview.body.items.every((item) => item.status === "needs_review"), true);
+
   await call("/auth/logout", { method: "POST", token: studentToken, body: {} });
   assert.equal((await call("/auth/me", { token: studentToken })).status, 401);
+});
+
+test("example: API login grants access only with a valid token", async () => {
+  const credentials = {
+    name: "Example Auth User",
+    email: "example-auth@example.com",
+    password: "examplePass123",
+  };
+  const registration = await call("/auth/register", {
+    method: "POST",
+    body: credentials,
+  });
+  assert.equal(registration.status, 201);
+
+  assert.equal((await call("/users/profile")).status, 401);
+  assert.equal((await call("/users/profile", { token: "invalid-token" })).status, 401);
+
+  const login = await call("/auth/login", {
+    method: "POST",
+    body: { email: credentials.email, password: credentials.password },
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.user.email, credentials.email);
+  assert.equal((await call("/users/profile", { token: login.body.token })).status, 200);
 });

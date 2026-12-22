@@ -50,6 +50,7 @@ export function StatusBadge({ status }) {
     applied: "Applied", awaiting_result: "Awaiting result", awarded: "Awarded",
     not_selected: "Not selected", withdrawn: "Withdrawn", verified: "Verified",
     outdated: "Outdated", needs_review_source: "Needs review",
+    pending_review: "Pending review", approved_to_draft: "Approved to draft", duplicate: "Duplicate", rejected: "Rejected",
   };
   const key = String(status || "unknown").toLowerCase();
   return <span className={`status-badge status-${key}`}>{labels[key] || String(status || "Unknown").replaceAll("_", " ")}</span>;

@@ -1,5 +1,27 @@
-import { applicationDefault, getApps, initializeApp } from "firebase-admin/app";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
+
+const defaultServiceAccountPath = fileURLToPath(new URL("../service-account.json", import.meta.url));
+
+function normalizePrivateKey(value) {
+  const privateKey = String(value || "").trim();
+  if (privateKey.startsWith("-----BEGIN ") && privateKey.includes("-----END ")) {
+    return privateKey;
+  }
+  if (privateKey.includes("-----")) {
+    throw new Error("Firebase service-account private key has an incomplete PEM envelope.");
+  }
+
+  const encoded = privateKey.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
+    throw new Error("Firebase service-account private key must be PEM or base64-encoded PKCS#8.");
+  }
+  const lines = encoded.match(/.{1,64}/g);
+  return `-----BEGIN PRIVATE KEY-----\n${lines.join("\n")}\n-----END PRIVATE KEY-----\n`;
+}
 
 export class FirestoreStore {
   constructor(firestore) {
@@ -68,10 +90,22 @@ export class FirestoreStore {
 
 export function createFirestoreStore(environment = process.env) {
   if (!getApps().length) {
-    const projectId = environment.FIREBASE_PROJECT_ID || environment.GOOGLE_CLOUD_PROJECT;
+    const credentialPath = resolve(
+      environment.FIREBASE_SERVICE_ACCOUNT_PATH
+      || environment.GOOGLE_APPLICATION_CREDENTIALS
+      || defaultServiceAccountPath,
+    );
+    const serviceAccount = JSON.parse(readFileSync(credentialPath, "utf8"));
+    if (!serviceAccount.project_id || !serviceAccount.client_email || !serviceAccount.private_key) {
+      throw new Error(`Firebase service-account file is missing required fields: ${credentialPath}`);
+    }
+
     initializeApp({
-      credential: applicationDefault(),
-      ...(projectId ? { projectId } : {}),
+      credential: cert({
+        ...serviceAccount,
+        private_key: normalizePrivateKey(serviceAccount.private_key),
+      }),
+      projectId: environment.FIREBASE_PROJECT_ID || environment.GOOGLE_CLOUD_PROJECT || serviceAccount.project_id,
     });
   }
   return new FirestoreStore(getFirestore());

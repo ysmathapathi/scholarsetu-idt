@@ -655,6 +655,10 @@ export function createApp({ store, environment = process.env } = {}) {
     records.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
     const query = (url.searchParams.get("q") || "").trim().toLowerCase();
     if (query) records = records.filter((record) => `${record.title || ""} ${record.provider || ""}`.toLowerCase().includes(query));
+    const status = (url.searchParams.get("status") || "").trim();
+    if (status) records = records.filter((record) => record.status === status);
+    const verificationStatus = (url.searchParams.get("verificationStatus") || "").trim();
+    if (verificationStatus) records = records.filter((record) => record.verificationStatus === verificationStatus);
     return { status: 200, body: { items: records } };
   });
 
@@ -767,24 +771,47 @@ export function createApp({ store, environment = process.env } = {}) {
     const action = match[2];
     const discovery = await store.get("discoveries", id);
     if (!discovery) throw new HttpError(404, "Discovery not found.");
+    if (discovery.state !== "pending_review") {
+      throw new HttpError(409, "This discovery has already been reviewed.");
+    }
     const state = action === "approve" ? "approved_to_draft" : action === "duplicate" ? "duplicate" : "rejected";
     const updatedAt = new Date().toISOString();
     let record;
     if (action === "approve") {
+      const sourceUrl = discovery.sourceUrl || discovery.url || discovery.source?.url || "";
+      const safeSourceUrl = typeof sourceUrl === "string"
+        && /^https?:\/\//i.test(sourceUrl)
+        && URL.canParse(sourceUrl)
+        ? sourceUrl
+        : "";
       record = scholarshipPayload({
         ...discovery,
         title: discovery.title,
         provider: discovery.provider || discovery.sourceName || "Provider not specified",
+        sourceUrl: safeSourceUrl,
+        verificationStatus: discovery.verificationStatus || "unknown",
         status: "draft",
       });
     }
     const audit = makeAuditEntry(session.user, `discovery.${action}`, id, `Marked discovery ${state}.`);
     await store.runTransaction(async (transaction) => {
-      await transaction.update("discoveries", id, { state, updatedAt });
+      await transaction.update("discoveries", id, {
+        state,
+        updatedAt,
+        reviewedAt: updatedAt,
+        reviewedBy: session.user.id,
+      });
       if (record) await transaction.create("scholarships", record.id, record);
       await transaction.create("audit_log", audit.id, audit);
     });
-    return { status: 200, body: { ok: true, state } };
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        state,
+        scholarshipId: record?.id || null,
+      },
+    };
   });
 
   route("GET", /^\/admin\/sources$/, async ({ auth }) => {
