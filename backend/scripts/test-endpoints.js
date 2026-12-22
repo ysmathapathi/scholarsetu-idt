@@ -1,11 +1,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
+import ExcelJS from "exceljs";
 import { hashToken } from "../src/credentials.js";
 import { createFirestoreStore } from "../src/firestore.js";
 
 const apiBaseUrl = (process.env.API_BASE_URL || "http://127.0.0.1:5000/api").replace(/\/$/, "");
 const logPath = resolve(process.env.API_TEST_LOG || "test-results/api-endpoints.log");
+const workbookPath = resolve(process.env.API_TEST_XLSX || "test-results/api-endpoints.xlsx");
 const runId = randomUUID();
 const startedAt = new Date().toISOString();
 const password = `ApiTest-${randomUUID()}8a`;
@@ -52,7 +54,11 @@ async function request(method, path, { token, body, origin } = {}) {
       responseBody = text;
     }
   }
-  return { status: response.status, body: responseBody };
+  return {
+    status: response.status,
+    body: responseBody,
+    allowOrigin: response.headers.get("access-control-allow-origin"),
+  };
 }
 
 async function testEndpoint(label, method, path, expectedStatus, options = {}, validate) {
@@ -67,8 +73,9 @@ async function testEndpoint(label, method, path, expectedStatus, options = {}, v
     const response = await request(method, path, options);
     entry.actualStatus = response.status;
     entry.response = response.body;
-    entry.pass = response.status === expectedStatus && (!validate || validate(response.body));
+    entry.pass = response.status === expectedStatus && (!validate || validate(response.body, response));
     entry.rawResponse = response.body;
+    entry.allowOrigin = response.allowOrigin;
     if (!entry.pass && response.status === expectedStatus && validate) {
       entry.validation = "Response body did not satisfy the endpoint assertion.";
     }
@@ -195,6 +202,28 @@ async function run() {
     "/health",
     204,
     { origin: "http://localhost:3000" },
+  );
+  await testAndRequire(
+    "Firebase Hosting CORS preflight",
+    "OPTIONS",
+    "/auth/google",
+    204,
+    { origin: "https://fundpath-app.web.app" },
+    (_body, response) => response.allowOrigin === "https://fundpath-app.web.app",
+  );
+  await testAndRequire(
+    "Google sign-in rejects missing token",
+    "POST",
+    "/auth/google",
+    400,
+    { body: {} },
+  );
+  await testAndRequire(
+    "Google sign-in rejects invalid token",
+    "POST",
+    "/auth/google",
+    401,
+    { body: { idToken: "invalid-endpoint-test-token" } },
   );
 
   const studentId = hashToken(studentEmail);
@@ -641,7 +670,73 @@ try {
     "",
   ].filter((line) => line !== undefined);
   await writeFile(logPath, report.join("\n"), "utf8");
+  await mkdir(dirname(workbookPath), { recursive: true });
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "FundPath API endpoint test suite";
+  workbook.created = new Date();
+  const summary = workbook.addWorksheet("Summary");
+  summary.columns = [
+    { header: "Item", key: "item", width: 25 },
+    { header: "Value", key: "value", width: 65 },
+  ];
+  summary.addRows([
+    { item: "Run ID", value: runId },
+    { item: "API base URL", value: apiBaseUrl },
+    { item: "Started", value: startedAt },
+    { item: "Completed", value: new Date().toISOString() },
+    { item: "Endpoint checks", value: results.length },
+    { item: "Passed", value: passed },
+    { item: "Failed", value: failed },
+    { item: "Cleanup failures", value: cleanups.filter((item) => item.status === "failed").length },
+  ]);
+  summary.getRow(1).font = { bold: true };
+  const endpoints = workbook.addWorksheet("Endpoint Results");
+  endpoints.columns = [
+    { header: "#", key: "number", width: 7 },
+    { header: "Endpoint check", key: "label", width: 37 },
+    { header: "Method", key: "method", width: 12 },
+    { header: "Path", key: "path", width: 46 },
+    { header: "Expected status", key: "expected", width: 17 },
+    { header: "Actual status", key: "actual", width: 15 },
+    { header: "Result", key: "result", width: 12 },
+    { header: "Request body (redacted)", key: "request", width: 55 },
+    { header: "Response (redacted)", key: "response", width: 65 },
+    { header: "CORS allow-origin", key: "allowOrigin", width: 34 },
+    { header: "Notes", key: "notes", width: 45 },
+  ];
+  results.forEach((result, index) => {
+    endpoints.addRow({
+      number: index + 1,
+      label: result.label,
+      method: result.method,
+      path: result.path,
+      expected: result.expectedStatus,
+      actual: result.actualStatus,
+      result: result.pass ? "PASS" : "FAIL",
+      request: JSON.stringify(redact(result.request ?? null)),
+      response: JSON.stringify(redact(result.response ?? result.error ?? null)),
+      allowOrigin: result.allowOrigin || "",
+      notes: result.validation || result.error || "",
+    });
+  });
+  endpoints.getRow(1).font = { bold: true };
+  endpoints.views = [{ state: "frozen", ySplit: 1 }];
+  endpoints.autoFilter = "A1:K1";
+  endpoints.eachRow((row, rowNumber) => {
+    if (rowNumber > 1) row.getCell(7).font = { color: { argb: row.getCell(7).value === "PASS" ? "FF008000" : "FFFF0000" } };
+  });
+  const cleanupSheet = workbook.addWorksheet("Cleanup");
+  cleanupSheet.columns = [
+    { header: "Collection", key: "collection", width: 34 },
+    { header: "Document ID", key: "id", width: 40 },
+    { header: "Status", key: "status", width: 15 },
+    { header: "Message", key: "message", width: 65 },
+  ];
+  cleanups.forEach((item) => cleanupSheet.addRow(item));
+  cleanupSheet.getRow(1).font = { bold: true };
+  await workbook.xlsx.writeFile(workbookPath);
   console.log(`Endpoint log: ${logPath}`);
+  console.log(`Excel report: ${workbookPath}`);
   console.log(`Endpoint checks: ${passed} passed, ${failed} failed, ${results.length} total`);
   console.log(`Cleanup entries: ${cleanups.length}`);
   if (failed || cleanups.some((item) => item.status === "failed")) process.exitCode = 1;

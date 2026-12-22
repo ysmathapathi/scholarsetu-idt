@@ -23,6 +23,35 @@ Set `REACT_APP_API_BASE_URL` before starting the development server to use a dif
 npm run build
 ```
 
+## Firebase Hosting and Google sign-in
+
+The Firebase Hosting target is `fundpath-app` and serves the production build
+at `https://fundpath-app.web.app`. Configure these values in
+`.env.production.local` before building; do not commit that file:
+
+```text
+PUBLIC_URL=/
+REACT_APP_API_BASE_URL=https://scholarsetu-api-lf7c.onrender.com/api
+REACT_APP_FIREBASE_API_KEY=<Firebase web app API key>
+REACT_APP_FIREBASE_AUTH_DOMAIN=<Firebase auth domain>
+REACT_APP_FIREBASE_PROJECT_ID=scholarsetu-idt
+REACT_APP_FIREBASE_APP_ID=<Firebase web app ID>
+```
+
+In Firebase Console, enable **Authentication → Sign-in method → Google** and
+add `fundpath-app.web.app` to Authentication authorized domains. Then build
+and deploy from this directory:
+
+```powershell
+npm.cmd run build
+firebase.cmd deploy --only hosting --project scholarsetu-idt
+```
+
+Google sign-in uses Firebase's browser popup and exchanges its ID token with
+the backend. The backend must be deployed with Firebase Admin credentials and
+must allow the Hosting origin in CORS. Existing email/password accounts remain
+available.
+
 ## Deploy the backend to Render
 
 The backend is included in this repository under `backend/` so Render can

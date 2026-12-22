@@ -116,7 +116,8 @@ Authentication accepts the returned bearer token and sets an HttpOnly session
 cookie. Tokens expire after seven days; logout revokes the active token.
 
 - `GET /api/health`
-- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`,
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`,
+  `GET /api/auth/me`,
   `POST /api/auth/logout`
 - `POST /api/auth/forgot-password` (returns `503` until an email-delivery
   integration is configured)
@@ -156,4 +157,8 @@ npm.cmd run test:endpoints
 
 It exercises every API route, redacts passwords and access tokens, and removes
 the temporary Firestore test records afterward. The request/status/response log
-is written to `test-results/api-endpoints.log`.
+is written to `test-results/api-endpoints.log`; an Excel workbook with summary,
+endpoint results, and cleanup sheets is written to
+`test-results/api-endpoints.xlsx`. The Google endpoint checks missing and
+invalid tokens; a real browser sign-in additionally requires Google to be
+enabled in Firebase Authentication and its Hosting domain to be authorized.

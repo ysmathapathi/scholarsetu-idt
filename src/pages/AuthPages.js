@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../services/api";
+import { isGoogleSignInConfigured } from "../services/firebase";
 import { FormField, PageHeader, useAsyncAction, usePageTitle } from "../components/UI";
 
 function AuthLayout({ title, description, children }) {
@@ -10,7 +11,7 @@ function AuthLayout({ title, description, children }) {
 
 export function LoginPage() {
   usePageTitle("Log in");
-  const { signIn } = useAuth();
+  const { signIn, signInWithGoogle } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { busy, error, run } = useAsyncAction();
@@ -31,7 +32,32 @@ export function LoginPage() {
       navigate(destination || (result.user?.profileComplete === false || result.user?.profile_complete === false ? "/onboarding" : "/dashboard"), { replace: true });
     }
   };
-  return <AuthLayout title="Welcome back" description="Sign in to manage your profile and saved opportunities."><form className="stack-form" onSubmit={submit} noValidate><FormField label="Email" id="login-email" required error={validation.email}><input id="login-email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></FormField><FormField label="Password" id="login-password" required error={validation.password}><div className="password-input"><input id="login-password" type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /><button type="button" className="text-button" onClick={() => setShowPassword(!showPassword)}>{showPassword ? "Hide" : "Show"}</button></div></FormField><div className="form-inline"><Link to="/forgot-password">Forgot password?</Link></div>{error && <p className="form-error" role="alert">{error}</p>}<button className="button button-primary button-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button></form><p className="auth-switch">New to FundPath? <Link to="/register">Create an account</Link></p><p className="small-print">Sign-in requires a configured FundPath authentication service.</p></AuthLayout>;
+  const submitWithGoogle = async () => {
+    const result = await run(() => signInWithGoogle());
+    if (result) {
+      const destination = location.state?.from;
+      navigate(destination || (result.user?.profileComplete === false || result.user?.profile_complete === false ? "/onboarding" : "/dashboard"), { replace: true });
+    }
+  };
+  return <AuthLayout title="Welcome back" description="Sign in to manage your profile and saved opportunities.">
+    <form className="stack-form" onSubmit={submit} noValidate>
+      <FormField label="Email" id="login-email" required error={validation.email}>
+        <input id="login-email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+      </FormField>
+      <FormField label="Password" id="login-password" required error={validation.password}>
+        <div className="password-input">
+          <input id="login-password" type={showPassword ? "text" : "password"} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+          <button type="button" className="text-button" onClick={() => setShowPassword(!showPassword)}>{showPassword ? "Hide" : "Show"}</button>
+        </div>
+      </FormField>
+      <div className="form-inline"><Link to="/forgot-password">Forgot password?</Link></div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="button button-primary button-full" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+    </form>
+    {isGoogleSignInConfigured && <button className="button button-secondary button-full" type="button" onClick={submitWithGoogle} disabled={busy}>{busy ? "Signing in…" : "Continue with Google"}</button>}
+    <p className="auth-switch">New to FundPath? <Link to="/register">Create an account</Link></p>
+    <p className="small-print">Sign-in requires a configured FundPath authentication service.</p>
+  </AuthLayout>;
 }
 
 export function RegisterPage() {

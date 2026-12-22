@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { api, setAccessToken } from "../services/api";
+import { signInWithGooglePopup, signOutFromFirebase } from "../services/firebase";
 
 const AuthContext = createContext(null);
 
@@ -37,6 +38,15 @@ export function AuthProvider({ children }) {
     return result;
   }, []);
 
+  const signInWithGoogle = useCallback(async () => {
+    const idToken = await signInWithGooglePopup();
+    const result = await api.post("/auth/google", { idToken });
+    if (result && result.token) setAccessToken(result.token);
+    setUser(result && (result.user || result));
+    setAuthError("");
+    return result;
+  }, []);
+
   const register = useCallback(async (details) => {
     const result = await api.post("/auth/register", details);
     if (result && result.token) setAccessToken(result.token);
@@ -51,13 +61,14 @@ export function AuthProvider({ children }) {
       setAccessToken(null);
       setUser(null);
       setAuthError("");
+      await signOutFromFirebase();
     }
   }, []);
 
   const value = useMemo(() => ({
-    user, loading, authError, signIn, register, signOut,
+    user, loading, authError, signIn, signInWithGoogle, register, signOut,
     setUser,
-  }), [user, loading, authError, signIn, register, signOut]);
+  }), [user, loading, authError, signIn, signInWithGoogle, register, signOut]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

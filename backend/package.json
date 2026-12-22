@@ -17,5 +17,8 @@
     "import:official-scholarships": "node scripts/import-official-scholarships.js",
     "test:endpoints": "node scripts/test-endpoints.js",
     "test": "node --test test/api.test.js test/firestore.test.js"
+  },
+  "devDependencies": {
+    "exceljs": "^4.4.0"
   }
 }

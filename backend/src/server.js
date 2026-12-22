@@ -1,6 +1,7 @@
 import { createServer as createHttpServer } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { getAuth as getFirebaseAuth } from "firebase-admin/auth";
 import { hashPassword, hashToken, verifyPassword } from "./credentials.js";
 import { createFirestoreStore } from "./firestore.js";
 
@@ -229,14 +230,21 @@ function makeAuditEntry(admin, action, record, changeSummary, reason = "") {
   };
 }
 
-export function createApp({ store, environment = process.env } = {}) {
+export function createApp({
+  store,
+  environment = process.env,
+  verifyGoogleToken = (token) => getFirebaseAuth().verifyIdToken(token),
+} = {}) {
   if (!store) throw new Error("A Firestore-backed store is required.");
-  const allowedOrigins = new Set(
-    (environment.FRONTEND_ORIGINS || "http://localhost:3000")
+  const configuredOrigins = (environment.FRONTEND_ORIGINS || "http://localhost:3000")
       .split(",")
       .map((origin) => origin.trim())
-      .filter(Boolean),
-  );
+      .filter(Boolean);
+  const allowedOrigins = new Set([
+    ...configuredOrigins,
+    "https://fundpath-app.web.app",
+    "https://fundpath-app.firebaseapp.com",
+  ]);
   const routes = [];
 
   function route(method, pattern, handler) {
@@ -336,6 +344,58 @@ export function createApp({ store, environment = process.env } = {}) {
     const profile = await getProfile(store, user.id);
     const token = await issueSession(user.id);
     return { status: 200, body: { token, user: toUser(user, profile) }, headers: authHeaders(token) };
+  });
+
+  route("POST", /^\/auth\/google$/, async ({ body }) => {
+    if (typeof body.idToken !== "string" || !body.idToken.trim() || body.idToken.length > 10_000) {
+      throw new HttpError(400, "A valid Google sign-in token is required.");
+    }
+
+    let decoded;
+    try {
+      decoded = await verifyGoogleToken(body.idToken);
+    } catch (error) {
+      if (typeof error?.code === "string" && error.code.startsWith("auth/")) {
+        throw new HttpError(401, "Google sign-in token is invalid or expired.");
+      }
+      throw error;
+    }
+    if (decoded.firebase?.sign_in_provider !== "google.com"
+      || decoded.email_verified !== true
+      || !validEmail(normalizeEmail(decoded.email))) {
+      throw new HttpError(401, "A verified Google account is required.");
+    }
+
+    const email = normalizeEmail(decoded.email);
+    const id = hashToken(email);
+    const now = new Date().toISOString();
+    let user;
+    await store.runTransaction(async (transaction) => {
+      const existing = await transaction.get("users", id);
+      if (existing?.googleUid && existing.googleUid !== decoded.uid) {
+        throw new HttpError(409, "This email is already linked to another Google account.");
+      }
+      if (existing) {
+        const existingData = { ...existing };
+        delete existingData.id;
+        user = { ...existingData, googleUid: decoded.uid, updatedAt: now };
+        await transaction.set("users", id, user);
+        return;
+      }
+      user = {
+        email,
+        name: String(decoded.name || email.split("@")[0]).trim().slice(0, 120),
+        googleUid: decoded.uid,
+        role: "student",
+        createdAt: now,
+      };
+      await transaction.create("users", id, user);
+      await transaction.set("profiles", id, {});
+    });
+
+    const profile = await getProfile(store, id);
+    const token = await issueSession(id);
+    return { status: 200, body: { token, user: toUser({ id, ...user }, profile) }, headers: authHeaders(token) };
   });
 
   route("GET", /^\/auth\/me$/, async ({ auth }) => {

@@ -14,6 +14,7 @@ export async function hashPassword(password) {
 }
 
 export async function verifyPassword(password, encoded) {
+  if (typeof encoded !== "string") return false;
   const [algorithm, salt, expectedHex] = encoded.split("$");
   if (algorithm !== "scrypt" || !salt || !expectedHex) return false;
   const expected = Buffer.from(expectedHex, "hex");

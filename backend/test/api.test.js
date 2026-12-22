@@ -64,7 +64,37 @@ class MemoryStore {
 }
 
 const store = new MemoryStore();
-const server = createApp({ store, environment: { FRONTEND_ORIGINS: "http://localhost:3000" } });
+const googleTokenClaims = {
+  "valid-google-token": {
+    uid: "google-user-1",
+    email: "google-user@example.com",
+    email_verified: true,
+    name: "Google User",
+    firebase: { sign_in_provider: "google.com" },
+  },
+  "unverified-google-token": {
+    uid: "google-user-2",
+    email: "unverified@example.com",
+    email_verified: false,
+    firebase: { sign_in_provider: "google.com" },
+  },
+  "wrong-provider-token": {
+    uid: "password-user",
+    email: "password-user@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  },
+};
+const server = createApp({
+  store,
+  environment: { FRONTEND_ORIGINS: "http://localhost:3000" },
+  verifyGoogleToken: async (token) => {
+    if (googleTokenClaims[token]) return googleTokenClaims[token];
+    const error = new Error("Invalid token");
+    error.code = "auth/invalid-id-token";
+    throw error;
+  },
+});
 let baseUrl;
 
 before(async () => {
@@ -270,4 +300,33 @@ test("example: API login grants access only with a valid token", async () => {
   assert.equal(login.status, 200);
   assert.equal(login.body.user.email, credentials.email);
   assert.equal((await call("/users/profile", { token: login.body.token })).status, 200);
+});
+
+test("Google sign-in requires a verified Google identity and issues an API session", async () => {
+  assert.equal((await call("/auth/google", { method: "POST", body: {} })).status, 400);
+  assert.equal((await call("/auth/google", {
+    method: "POST",
+    body: { idToken: "invalid-token" },
+  })).status, 401);
+  assert.equal((await call("/auth/google", {
+    method: "POST",
+    body: { idToken: "unverified-google-token" },
+  })).status, 401);
+  assert.equal((await call("/auth/google", {
+    method: "POST",
+    body: { idToken: "wrong-provider-token" },
+  })).status, 401);
+
+  const signedIn = await call("/auth/google", {
+    method: "POST",
+    body: { idToken: "valid-google-token" },
+  });
+  assert.equal(signedIn.status, 200);
+  assert.equal(signedIn.body.user.email, "google-user@example.com");
+  assert.equal(signedIn.body.user.role, "student");
+  assert.equal((await call("/auth/me", { token: signedIn.body.token })).status, 200);
+  assert.equal((await call("/auth/login", {
+    method: "POST",
+    body: { email: signedIn.body.user.email, password: "examplePass123" },
+  })).status, 401);
 });
