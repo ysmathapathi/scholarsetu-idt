@@ -374,3 +374,372 @@ test("profile and eligibility fixes, application status, reset, and login limiti
   });
   assert.equal(blockedAgain.status, 429);
 });
+
+test("scholarship matching handles optional, normalized, missing, and uncheckable rules", async () => {
+  const studentProfiles = {
+    asha: {
+      domicileState: "Karnataka",
+      educationLevel: "Undergraduate",
+      course: "B.Tech",
+      studyYear: "2",
+      annualFamilyIncome: "300000",
+    },
+    ravi: {
+      domicileState: "Kerala",
+      educationLevel: "Postgraduate",
+      course: "MBA",
+      studyYear: "2",
+      annualFamilyIncome: "300000",
+    },
+    meena: {
+      domicileState: "Karnataka",
+      educationLevel: "Undergraduate",
+      course: "B.Tech",
+      studyYear: "2",
+      annualFamilyIncome: "900000",
+    },
+    john: {
+      domicileState: "Karnataka",
+      educationLevel: "Undergraduate",
+      course: "B.Com",
+      studyYear: "2",
+      annualFamilyIncome: "300000",
+    },
+    newbie: null,
+    noIncome: {
+      domicileState: "Karnataka",
+      educationLevel: "Undergraduate",
+      course: "B.Tech",
+      studyYear: "2",
+      annualFamilyIncome: "",
+    },
+  };
+  const studentTokens = {};
+  for (const [name, profile] of Object.entries(studentProfiles)) {
+    const registration = await call("/auth/register", {
+      method: "POST",
+      body: { name, email: `eligibility-${name}@example.com`, password: "studentPass123" },
+    });
+    assert.equal(registration.status, 201);
+    studentTokens[name] = registration.body.token;
+    if (profile) {
+      assert.equal((await call("/users/profile", {
+        method: "PUT",
+        token: studentTokens[name],
+        body: profile,
+      })).status, 200);
+    }
+  }
+
+  const adminId = hashToken("eligibility-admin@example.com");
+  await store.create("users", adminId, {
+    email: "eligibility-admin@example.com",
+    name: "Eligibility Admin",
+    passwordHash: await hashPassword("eligibilityAdmin123"),
+    role: "admin",
+    createdAt: new Date().toISOString(),
+  });
+  const adminLogin = await call("/auth/login", {
+    method: "POST",
+    body: { email: "eligibility-admin@example.com", password: "eligibilityAdmin123" },
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminToken = adminLogin.body.token;
+
+  const rules = [
+    {
+      title: "UG, Karnataka, B.Tech",
+      record: { educationLevels: ["Undergraduate"], states: ["Karnataka"], courses: ["B.Tech"] },
+      expected: ["eligible", "not_eligible", "eligible", "not_eligible", "needs_more_information", "eligible"],
+    },
+    {
+      title: "UG, two states, two courses",
+      record: { educationLevels: ["Undergraduate"], states: ["Karnataka", "Kerala"], courses: ["B.Tech", "B.Com"] },
+      expected: ["eligible", "not_eligible", "eligible", "eligible", "needs_more_information", "eligible"],
+    },
+    {
+      title: "Empty states",
+      record: { educationLevels: ["Undergraduate"], states: [], courses: ["B.Tech"] },
+      expected: ["eligible", "not_eligible", "eligible", "not_eligible", "needs_more_information", "eligible"],
+    },
+    {
+      title: "Empty courses",
+      record: { educationLevels: ["Undergraduate"], states: ["Karnataka"], courses: [] },
+      expected: ["eligible", "not_eligible", "eligible", "eligible", "needs_more_information", "eligible"],
+    },
+    {
+      title: "Empty levels and courses",
+      record: { educationLevels: [], states: ["Karnataka"], courses: [] },
+      expected: ["eligible", "not_eligible", "eligible", "eligible", "needs_more_information", "eligible"],
+    },
+    {
+      title: "All India",
+      record: { educationLevels: ["Undergraduate"], states: ["All India"], courses: ["B.Tech"] },
+      expected: ["eligible", "not_eligible", "eligible", "not_eligible", "needs_more_information", "eligible"],
+    },
+    {
+      title: "Legacy UG abbreviation",
+      record: { educationLevels: ["UG"], states: ["Karnataka"], courses: ["B.Tech"] },
+      expected: ["eligible", "not_eligible", "eligible", "not_eligible", "needs_more_information", "eligible"],
+    },
+    {
+      title: "Criteria-only income rule",
+      record: { criteria: { maxFamilyIncome: 500000 } },
+      expected: ["eligible", "eligible", "not_eligible", "eligible", "needs_more_information", "needs_more_information"],
+    },
+    {
+      title: "Criteria-only combined rules",
+      record: {
+        criteria: {
+          educationLevels: ["Undergraduate"],
+          states: ["Karnataka"],
+          courses: ["B.Tech"],
+          maxFamilyIncome: 500000,
+        },
+      },
+      expected: ["eligible", "not_eligible", "not_eligible", "not_eligible", "needs_more_information", "needs_more_information"],
+    },
+  ];
+
+  for (const rule of rules) {
+    const created = await call("/admin/scholarships", {
+      method: "POST",
+      token: adminToken,
+      body: {
+        title: rule.title,
+        provider: "Eligibility Test Foundation",
+        sourceUrl: "https://example.org/eligibility-test",
+        status: "published",
+        verificationStatus: "verified",
+        ...rule.record,
+      },
+    });
+    assert.equal(created.status, 201, rule.title);
+    for (const [index, student] of Object.keys(studentTokens).entries()) {
+      const result = await call("/eligibility/check", {
+        method: "POST",
+        token: studentTokens[student],
+        body: { scholarshipId: created.body.scholarship.id },
+      });
+      assert.equal(result.body.result.status, rule.expected[Number(index)], `${rule.title} / ${student}`);
+    }
+  }
+
+  for (const [name, extraRule] of [
+    ["minimumMarks", { minimumMarks: 90 }],
+    ["studyYear", { studyYear: "4" }],
+  ]) {
+    const created = await call("/admin/scholarships", {
+      method: "POST",
+      token: adminToken,
+      body: {
+        title: `Needs review for ${name}`,
+        provider: "Eligibility Test Foundation",
+        sourceUrl: "https://example.org/eligibility-test",
+        status: "published",
+        verificationStatus: "verified",
+        criteria: {
+          educationLevels: ["Undergraduate"],
+          states: ["Karnataka"],
+          courses: ["B.Tech"],
+          ...extraRule,
+        },
+      },
+    });
+    const result = await call("/eligibility/check", {
+      method: "POST",
+      token: studentTokens.asha,
+      body: { scholarshipId: created.body.scholarship.id },
+    });
+    assert.equal(result.body.result.status, "needs_review");
+    assert.match(result.body.result.explanation, new RegExp(name));
+  }
+
+  const importedSentence = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "Imported sentence criterion",
+      provider: "Eligibility Test Foundation",
+      sourceUrl: "https://example.org/eligibility-test",
+      status: "published",
+      verificationStatus: "verified",
+      criteria: {
+        educationLevel: "One-year master's; confirm current award details on the official page.",
+        states: ["Karnataka"],
+        courses: ["B.Tech"],
+      },
+    },
+  });
+  const importedResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.asha,
+    body: { scholarshipId: importedSentence.body.scholarship.id },
+  });
+  assert.equal(importedResult.body.result.status, "needs_review");
+  assert.match(importedResult.body.result.explanation, /educationLevel/);
+  const importedUnknownProfileResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.newbie,
+    body: { scholarshipId: importedSentence.body.scholarship.id },
+  });
+  assert.equal(importedUnknownProfileResult.body.result.status, "needs_review");
+
+  const informationalCriteria = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "Informational criteria",
+      provider: "Eligibility Test Foundation",
+      sourceUrl: "https://example.org/eligibility-test",
+      status: "published",
+      verificationStatus: "verified",
+      criteria: {
+        educationLevels: ["Undergraduate"],
+        states: ["Karnataka"],
+        courses: ["B.Tech"],
+        schemeCategory: "merit_based",
+        guidelinesUrl: "https://example.org/guidelines",
+      },
+    },
+  });
+  const informationalResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.asha,
+    body: { scholarshipId: informationalCriteria.body.scholarship.id },
+  });
+  assert.equal(informationalResult.body.result.status, "eligible");
+
+  const legacyMastersLevel = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "Legacy masters level",
+      provider: "Eligibility Test Foundation",
+      sourceUrl: "https://example.org/eligibility-test",
+      status: "published",
+      verificationStatus: "verified",
+      criteria: {
+        educationLevels: ["Master's"],
+        states: ["Kerala"],
+        courses: ["MBA"],
+      },
+    },
+  });
+  const legacyMastersResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.ravi,
+    body: { scholarshipId: legacyMastersLevel.body.scholarship.id },
+  });
+  assert.equal(legacyMastersResult.body.result.status, "eligible");
+
+  const failedAndUncheckable = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "Failed checked rule plus unknown rule",
+      provider: "Eligibility Test Foundation",
+      sourceUrl: "https://example.org/eligibility-test",
+      status: "published",
+      verificationStatus: "verified",
+      criteria: {
+        educationLevels: ["Undergraduate"],
+        states: ["Karnataka"],
+        courses: ["B.Tech"],
+        minimumMarks: 90,
+      },
+    },
+  });
+  const failedAndUncheckableResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.ravi,
+    body: { scholarshipId: failedAndUncheckable.body.scholarship.id },
+  });
+  assert.equal(failedAndUncheckableResult.body.result.status, "not_eligible");
+
+  const noRules = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "No recorded rules",
+      provider: "Eligibility Test Foundation",
+      sourceUrl: "https://example.org/eligibility-test",
+      status: "published",
+      verificationStatus: "verified",
+      educationLevels: [],
+      states: [],
+      courses: [],
+    },
+  });
+  const noRulesResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.asha,
+    body: { scholarshipId: noRules.body.scholarship.id },
+  });
+  assert.equal(noRulesResult.body.result.status, "needs_review");
+
+  const pastDeadline = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "Past deadline",
+      provider: "Eligibility Test Foundation",
+      sourceUrl: "https://example.org/eligibility-test",
+      status: "published",
+      verificationStatus: "verified",
+      educationLevels: ["Undergraduate"],
+      states: ["Karnataka"],
+      courses: ["B.Tech"],
+      deadline: "2000-01-01",
+    },
+  });
+  const expiredResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.asha,
+    body: { scholarshipId: pastDeadline.body.scholarship.id },
+  });
+  assert.equal(expiredResult.body.result.status, "needs_review");
+
+  const editable = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "Editable criteria",
+      provider: "Eligibility Test Foundation",
+      sourceUrl: "https://example.org/eligibility-test",
+      status: "published",
+      verificationStatus: "verified",
+      educationLevels: ["Undergraduate"],
+      states: ["Karnataka"],
+      courses: ["B.Tech"],
+      maxFamilyIncome: 500000,
+      criteria: {
+        educationLevels: ["Undergraduate"],
+        states: ["Karnataka"],
+        courses: ["B.Tech"],
+        maxFamilyIncome: 500000,
+      },
+    },
+  });
+  assert.equal(editable.body.scholarship.maxFamilyIncome, 500000);
+  const updated = await call(`/admin/scholarships/${editable.body.scholarship.id}`, {
+    method: "PUT",
+    token: adminToken,
+    body: {
+      ...editable.body.scholarship,
+      educationLevels: ["Postgraduate"],
+      states: ["Kerala"],
+      courses: ["MBA"],
+      maxFamilyIncome: null,
+    },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.scholarship.maxFamilyIncome, null);
+  assert.equal(updated.body.scholarship.criteria.maxFamilyIncome, undefined);
+  const editedResult = await call("/eligibility/check", {
+    method: "POST",
+    token: studentTokens.ravi,
+    body: { scholarshipId: editable.body.scholarship.id },
+  });
+  assert.equal(editedResult.body.result.status, "eligible");
+});

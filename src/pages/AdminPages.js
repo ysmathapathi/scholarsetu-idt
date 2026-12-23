@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, asArray, safeExternalUrl } from "../services/api";
 import { EmptyState, ErrorState, FormField, PageHeader, StatusBadge, useAsyncAction, usePageTitle } from "../components/UI";
+import { courseOptions, educationLevelOptions, stateOptions } from "../constants/scholarshipOptions";
 
 function useAdminResource(path) {
   const [data, setData] = useState(null);
@@ -45,7 +46,20 @@ export function AdminScholarshipsPage() {
   return <><PageHeader eyebrow="Administration" title="Scholarships" description="Review and manage opportunity records. Prefer archive over destructive deletion." actions={<Link className="button button-primary" to="/admin/scholarships/new">Create scholarship</Link>} /><div className="form-grid admin-list-controls"><label className="search-box admin-search"><span aria-hidden="true">⌕</span><span className="sr-only">Search scholarships</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search title or provider" /></label><FormField label="Review status" id="admin-scholarship-status"><select id="admin-scholarship-status" value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="needs_review">Needs review</option><option value="draft">Draft</option><option value="published">Published</option><option value="closed">Closed</option><option value="archived">Archived</option></select></FormField></div><AdminDataState loading={loading} error={error} data={rows} retry={load} title="No scholarship records"><span>Records from the connected administration service will appear here.</span></AdminDataState>{!loading && !error && rows.length > 0 && <AdminTable rows={rows} columns={["title", "provider", "status", "deadline", "lastVerifiedAt", "updatedAt"]} actions={(row) => <Link to={`/admin/scholarships/${row.id}`}>Edit</Link>} />}</>;
 }
 
-const emptyScholarship = { title: "", provider: "", summary: "", description: "", type: "", sourceUrl: "", applicationUrl: "", status: "draft", educationLevels: "", courses: "", states: "", deadline: "", benefitAmount: "", benefitCurrency: "INR", verificationStatus: "unknown" };
+const emptyScholarship = { title: "", provider: "", summary: "", description: "", type: "", sourceUrl: "", applicationUrl: "", status: "draft", educationLevels: [], courses: [], states: [], maxFamilyIncome: "", deadline: "", benefitAmount: "", benefitCurrency: "INR", verificationStatus: "unknown" };
+
+function scholarshipOptionValues(...values) {
+  for (const value of values) {
+    if (Array.isArray(value) && value.length) return value;
+    if (typeof value === "string" && value.trim()) return [value.trim()];
+  }
+  return [];
+}
+
+function optionsIncludingSaved(options, selected) {
+  return [...new Set([...options, ...selected])];
+}
+
 export function AdminScholarshipFormPage() {
   const { id } = useParams();
   const creating = !id || id === "new";
@@ -61,23 +75,38 @@ export function AdminScholarshipFormPage() {
     api.get(`/admin/scholarships/${encodeURIComponent(id)}`).then((result) => {
       if (!active) return;
       const record = result?.scholarship || result;
-      setValues({ ...emptyScholarship, ...record, sourceUrl: record.sourceUrl || record.source?.url || "", applicationUrl: record.applicationUrl || record.application_url || "", deadline: record.deadline || record.dates?.deadline || "", educationLevels: (record.educationLevels || record.education_levels || []).join(", "), courses: (record.courses || []).join(", "), states: (record.states || []).join(", "), benefitAmount: record.benefit?.amount ?? "" });
+      setValues({
+        ...emptyScholarship,
+        ...record,
+        sourceUrl: record.sourceUrl || record.source?.url || "",
+        applicationUrl: record.applicationUrl || record.application_url || "",
+        deadline: record.deadline || record.dates?.deadline || "",
+        educationLevels: scholarshipOptionValues(record.educationLevels, record.education_levels, record.criteria?.educationLevels, record.criteria?.educationLevel, record.criteria?.education_levels),
+        courses: scholarshipOptionValues(record.courses, record.criteria?.courses, record.criteria?.course),
+        states: scholarshipOptionValues(record.states, record.criteria?.states, record.criteria?.state, record.criteria?.domicileState),
+        maxFamilyIncome: record.maxFamilyIncome ?? record.criteria?.maxFamilyIncome ?? record.criteria?.annualFamilyIncomeMax ?? record.criteria?.incomeMax ?? "",
+        benefitAmount: record.benefit?.amount ?? "",
+      });
     }).catch((err) => { if (active) setLoadError(err.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [id, creating]);
-  const change = (event) => setValues({ ...values, [event.target.name]: event.target.value });
+  const change = (event) => setValues({
+    ...values,
+    [event.target.name]: event.target.multiple
+      ? [...event.target.selectedOptions].map((option) => option.value)
+      : event.target.value,
+  });
   const save = async (publish = false) => {
     if (!values.title.trim() || !values.provider.trim()) { setLoadError("Title and provider are required."); return; }
     if (values.sourceUrl && !safeExternalUrl(values.sourceUrl)) { setLoadError("Enter a valid HTTP or HTTPS source URL."); return; }
     if (values.applicationUrl && !safeExternalUrl(values.applicationUrl)) { setLoadError("Enter a valid HTTP or HTTPS application URL."); return; }
     if (values.benefitAmount !== "" && (!Number.isFinite(Number(values.benefitAmount)) || Number(values.benefitAmount) < 0)) { setLoadError("Benefit amount must be a non-negative number."); return; }
+    if (values.maxFamilyIncome !== "" && (!Number.isFinite(Number(values.maxFamilyIncome)) || Number(values.maxFamilyIncome) < 0)) { setLoadError("Maximum family income must be a non-negative number."); return; }
     setLoadError("");
     const payload = {
       ...values,
       status: publish ? "published" : values.status,
-      educationLevels: values.educationLevels.split(",").map((item) => item.trim()).filter(Boolean),
-      courses: values.courses.split(",").map((item) => item.trim()).filter(Boolean),
-      states: values.states.split(",").map((item) => item.trim()).filter(Boolean),
+      maxFamilyIncome: values.maxFamilyIncome === "" ? null : Number(values.maxFamilyIncome),
       benefit: values.benefitAmount === "" ? null : { amount: Number(values.benefitAmount), currency: values.benefitCurrency },
       dates: { deadline: values.deadline || null },
     };
@@ -86,7 +115,57 @@ export function AdminScholarshipFormPage() {
   };
   if (loading) return <div className="skeleton-list"><span /><span /><span /></div>;
   if (loadError && !creating && !values.title) return <ErrorState error={loadError} />;
-  return <><PageHeader eyebrow="Administration" title={creating ? "Create scholarship" : "Edit scholarship"} description="Only save source-backed information. Keep unknown fields unknown." actions={<Link className="button button-secondary" to="/admin/scholarships">Back to scholarships</Link>} /><form className="form-card admin-form" onSubmit={(event) => { event.preventDefault(); save(false); }}><fieldset><legend>Basic information</legend><div className="form-grid">{[["title", "Title"], ["provider", "Provider"], ["type", "Opportunity type"], ["sourceUrl", "Source URL"], ["applicationUrl", "Official application URL"]].map(([key, label]) => <FormField key={key} id={`admin-${key}`} label={label} required={key === "title" || key === "provider"}><input id={`admin-${key}`} name={key} value={values[key] || ""} onChange={change} /></FormField>)}</div><FormField label="Summary" id="admin-summary"><textarea id="admin-summary" name="summary" rows="2" value={values.summary || ""} onChange={change} /></FormField><FormField label="Description" id="admin-description"><textarea id="admin-description" name="description" rows="5" value={values.description || ""} onChange={change} /></FormField></fieldset><fieldset><legend>Eligibility and dates</legend><div className="form-grid"><FormField label="Education levels (comma separated)" id="admin-education"><input id="admin-education" name="educationLevels" value={values.educationLevels || ""} onChange={change} /></FormField><FormField label="Courses (comma separated)" id="admin-courses"><input id="admin-courses" name="courses" value={values.courses || ""} onChange={change} /></FormField><FormField label="States (comma separated)" id="admin-states"><input id="admin-states" name="states" value={values.states || ""} onChange={change} /></FormField><FormField label="Deadline" id="admin-deadline"><input id="admin-deadline" name="deadline" type="date" value={values.deadline || ""} onChange={change} /></FormField><FormField label="Benefit amount" id="admin-benefit"><input id="admin-benefit" name="benefitAmount" type="number" min="0" value={values.benefitAmount} onChange={change} /></FormField><FormField label="Currency" id="admin-currency"><input id="admin-currency" name="benefitCurrency" value={values.benefitCurrency} onChange={change} /></FormField></div></fieldset><fieldset><legend>Publication</legend><div className="form-grid"><FormField label="Status" id="admin-status"><select id="admin-status" name="status" value={values.status} onChange={change}><option value="draft">Draft</option><option value="needs_review">Needs review</option><option value="published">Published</option><option value="closed">Closed</option><option value="archived">Archived</option></select></FormField><FormField label="Verification status" id="admin-verification"><select id="admin-verification" name="verificationStatus" value={values.verificationStatus} onChange={change}><option value="unknown">Unknown</option><option value="verified">Verified</option><option value="needs_review">Needs review</option><option value="outdated">Outdated</option></select></FormField></div><p className="small-print">Publishing should require source evidence and authorized review. The backend must enforce permissions and keep an audit trail.</p></fieldset>{(error || loadError) && <p className="form-error" role="alert">{error || loadError}</p>}{success && <p className="form-success" role="status">{success}</p>}<div className="form-actions"><button className="button button-secondary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save draft"}</button><button className="button button-primary" type="button" onClick={() => setConfirmPublish(true)} disabled={busy}>Publish</button></div></form>{confirmPublish && <div className="dialog-backdrop" role="presentation"><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="publish-title"><h2 id="publish-title">Publish this scholarship?</h2><p>Confirm that the source and criteria have been reviewed. The service must record the authorized publication action.</p><div className="dialog-actions"><button className="button button-secondary" onClick={() => setConfirmPublish(false)}>Cancel</button><button className="button button-primary" onClick={() => save(true)} disabled={busy}>{busy ? "Publishing…" : "Confirm publish"}</button></div></section></div>}</>;
+  return <>
+    <PageHeader eyebrow="Administration" title={creating ? "Create scholarship" : "Edit scholarship"} description="Only save source-backed information. Keep unknown fields unknown." actions={<Link className="button button-secondary" to="/admin/scholarships">Back to scholarships</Link>} />
+    <form className="form-card admin-form" onSubmit={(event) => { event.preventDefault(); save(false); }}>
+      <fieldset>
+        <legend>Basic information</legend>
+        <div className="form-grid">
+          {[["title", "Title"], ["provider", "Provider"], ["type", "Opportunity type"], ["sourceUrl", "Source URL"], ["applicationUrl", "Official application URL"]].map(([key, label]) => <FormField key={key} id={`admin-${key}`} label={label} required={key === "title" || key === "provider"}><input id={`admin-${key}`} name={key} value={values[key] || ""} onChange={change} /></FormField>)}
+        </div>
+        <FormField label="Summary" id="admin-summary"><textarea id="admin-summary" name="summary" rows="2" value={values.summary || ""} onChange={change} /></FormField>
+        <FormField label="Description" id="admin-description"><textarea id="admin-description" name="description" rows="5" value={values.description || ""} onChange={change} /></FormField>
+      </fieldset>
+      <fieldset>
+        <legend>Eligibility and dates</legend>
+        <div className="form-grid">
+          <FormField label="Education levels" id="admin-education" hint="Select one or more; leave empty for no restriction.">
+            <select id="admin-education" name="educationLevels" multiple size="4" value={values.educationLevels} onChange={change}>
+              {optionsIncludingSaved(educationLevelOptions, values.educationLevels).map((level) => <option key={level} value={level}>{level}</option>)}
+            </select>
+          </FormField>
+          <FormField label="Courses" id="admin-courses" hint="Select one or more; leave empty for no restriction.">
+            <select id="admin-courses" name="courses" multiple size="5" value={values.courses} onChange={change}>
+              {optionsIncludingSaved(courseOptions, values.courses).map((course) => <option key={course} value={course}>{course}</option>)}
+            </select>
+          </FormField>
+          <FormField label="States" id="admin-states" hint="Select one or more; leave empty or choose All India for no state restriction.">
+            <select id="admin-states" name="states" multiple size="5" value={values.states} onChange={change}>
+              {optionsIncludingSaved(["All India", ...stateOptions], values.states).map((state) => <option key={state} value={state}>{state}</option>)}
+            </select>
+          </FormField>
+          <FormField label="Maximum family income (optional)" id="admin-max-family-income">
+            <input id="admin-max-family-income" name="maxFamilyIncome" type="number" min="0" value={values.maxFamilyIncome} onChange={change} />
+          </FormField>
+          <FormField label="Deadline" id="admin-deadline"><input id="admin-deadline" name="deadline" type="date" value={values.deadline || ""} onChange={change} /></FormField>
+          <FormField label="Benefit amount" id="admin-benefit"><input id="admin-benefit" name="benefitAmount" type="number" min="0" value={values.benefitAmount} onChange={change} /></FormField>
+          <FormField label="Currency" id="admin-currency"><input id="admin-currency" name="benefitCurrency" value={values.benefitCurrency} onChange={change} /></FormField>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Publication</legend>
+        <div className="form-grid">
+          <FormField label="Status" id="admin-status"><select id="admin-status" name="status" value={values.status} onChange={change}><option value="draft">Draft</option><option value="needs_review">Needs review</option><option value="published">Published</option><option value="closed">Closed</option><option value="archived">Archived</option></select></FormField>
+          <FormField label="Verification status" id="admin-verification"><select id="admin-verification" name="verificationStatus" value={values.verificationStatus} onChange={change}><option value="unknown">Unknown</option><option value="verified">Verified</option><option value="needs_review">Needs review</option><option value="outdated">Outdated</option></select></FormField>
+        </div>
+        <p className="small-print">Publishing should require source evidence and authorized review. The backend must enforce permissions and keep an audit trail.</p>
+      </fieldset>
+      {(error || loadError) && <p className="form-error" role="alert">{error || loadError}</p>}
+      {success && <p className="form-success" role="status">{success}</p>}
+      <div className="form-actions"><button className="button button-secondary" type="submit" disabled={busy}>{busy ? "Saving…" : "Save draft"}</button><button className="button button-primary" type="button" onClick={() => setConfirmPublish(true)} disabled={busy}>Publish</button></div>
+    </form>
+    {confirmPublish && <div className="dialog-backdrop" role="presentation"><section className="dialog" role="dialog" aria-modal="true" aria-labelledby="publish-title"><h2 id="publish-title">Publish this scholarship?</h2><p>Confirm that the source and criteria have been reviewed. The service must record the authorized publication action.</p><div className="dialog-actions"><button className="button button-secondary" onClick={() => setConfirmPublish(false)}>Cancel</button><button className="button button-primary" onClick={() => save(true)} disabled={busy}>{busy ? "Publishing…" : "Confirm publish"}</button></div></section></div>}
+  </>;
 }
 
 export function DiscoveryReviewPage() {

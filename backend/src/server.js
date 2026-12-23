@@ -118,6 +118,22 @@ function parseFamilyIncome(value) {
   return Number.isFinite(income) && income >= 0 ? income : null;
 }
 
+function normalizeEducationLevel(value) {
+  const normalized = normalizeComparableText(value);
+  if (["ug", "undergraduate"].includes(normalized)) return "undergraduate";
+  if (["pg", "postgraduate", "masters"].includes(normalized)) return "postgraduate";
+  if (["highschool", "secondary", "highersecondary"].includes(normalized)) return "highschool";
+  if (normalized === "diploma") return "diploma";
+  if (["doctoral", "doctorate", "phd"].includes(normalized)) return "doctoral";
+  return null;
+}
+
+function isEmptyRule(value) {
+  return value == null
+    || (typeof value === "string" && !value.trim())
+    || (Array.isArray(value) && value.length === 0);
+}
+
 function isPublicRecord(record) {
   return record.status === "published" || record.status === "closed";
 }
@@ -166,6 +182,14 @@ function matchScholarship(scholarship, profile) {
   const satisfiedCriteria = [];
   const failedCriteria = [];
   const missingCriteria = [];
+  let hasUncheckableRule = false;
+  const checkedAliases = new Set([
+    "educationLevel", "educationLevels", "education_levels",
+    "domicileState", "states", "state",
+    "course", "courses",
+    "maxFamilyIncome", "annualFamilyIncomeMax", "incomeMax",
+  ]);
+  const informationalRules = new Set(["schemeCategory", "guidelinesUrl"]);
   const checks = [
     { key: "educationLevel", aliases: ["educationLevel", "educationLevels", "education_levels"], topLevel: ["educationLevels", "education_levels"] },
     { key: "domicileState", aliases: ["domicileState", "states", "state"], topLevel: ["states"] },
@@ -177,22 +201,74 @@ function matchScholarship(scholarship, profile) {
     const criterionKey = check.aliases.find((key) => criteria[key] !== undefined && criteria[key] !== null)
       || check.topLevel?.find((key) => scholarship[key] !== undefined && scholarship[key] !== null);
     if (!criterionKey) continue;
-    const expected = criteria[criterionKey] !== undefined && criteria[criterionKey] !== null
-      ? criteria[criterionKey]
-      : scholarship[criterionKey];
+    const expected = criteria[criterionKey] ?? scholarship[criterionKey];
+    if (Array.isArray(expected) && !expected.length) continue;
+    if (isEmptyRule(expected)) continue;
+
+    const values = (Array.isArray(expected) ? expected : [expected]).filter((value) => !isEmptyRule(value));
+    if (!values.length) continue;
+    const isIncome = check.key === "annualFamilyIncome";
+    if (check.key === "domicileState"
+      && values.some((value) => normalizeComparableText(value) === "allindia")) {
+      continue;
+    }
+
+    const expectedIncome = parseFamilyIncome(expected);
+    if (isIncome && expectedIncome === null) {
+      hasUncheckableRule = true;
+      missingCriteria.push({
+        field: criterionKey,
+        message: `The recorded ${criterionKey} rule cannot be checked automatically.`,
+      });
+      continue;
+    }
+    const expectedEducationLevels = check.key === "educationLevel"
+      ? values.map(normalizeEducationLevel)
+      : [];
+    if (check.key === "educationLevel" && expectedEducationLevels.some((value) => !value)) {
+      hasUncheckableRule = true;
+      missingCriteria.push({
+        field: criterionKey,
+        message: `The recorded ${criterionKey} rule cannot be checked automatically; confirm "${values.join(", ")}" with the provider.`,
+      });
+      continue;
+    }
+    if (!isIncome && values.some((value) => typeof value !== "string" && typeof value !== "number")) {
+      hasUncheckableRule = true;
+      missingCriteria.push({
+        field: criterionKey,
+        message: `The recorded ${criterionKey} rule cannot be checked automatically.`,
+      });
+      continue;
+    }
+
     const actual = profile[check.key];
     if (actual === undefined || actual === null || String(actual).trim() === "") {
       missingCriteria.push({ field: check.key, message: "Add this detail to your profile to compare the recorded requirement." });
       continue;
     }
 
-    const isIncome = check.key === "annualFamilyIncome";
-    const values = Array.isArray(expected) ? expected : [expected];
     const actualIncome = parseFamilyIncome(actual);
-    const expectedIncome = parseFamilyIncome(expected);
+    if (isIncome && actualIncome === null) {
+      missingCriteria.push({ field: check.key, message: "Add a valid annual family income to compare the recorded requirement." });
+      continue;
+    }
+
+    const actualEducationLevel = check.key === "educationLevel" ? normalizeEducationLevel(actual) : null;
+    if (check.key === "educationLevel" && !actualEducationLevel) {
+      hasUncheckableRule = true;
+      missingCriteria.push({
+        field: check.key,
+        message: "Your recorded education level cannot be matched to the available options.",
+      });
+      continue;
+    }
+
     const matched = isIncome
-      ? actualIncome !== null && expectedIncome !== null && actualIncome <= expectedIncome
-      : values.some((value) => normalizeComparableText(actual) === normalizeComparableText(value));
+      ? actualIncome <= expectedIncome
+      : check.key === "educationLevel"
+        ? expectedEducationLevels.includes(actualEducationLevel)
+        : values.some((value) => normalizeComparableText(actual) === normalizeComparableText(value));
     const item = {
       field: check.key,
       message: isIncome ? `Recorded maximum: ${expected}.` : `Recorded requirement: ${values.join(", ")}.`,
@@ -200,8 +276,18 @@ function matchScholarship(scholarship, profile) {
     (matched ? satisfiedCriteria : failedCriteria).push(item);
   }
 
+  for (const [key, value] of Object.entries(criteria)) {
+    if (checkedAliases.has(key) || informationalRules.has(key) || isEmptyRule(value)) continue;
+    hasUncheckableRule = true;
+    missingCriteria.push({
+      field: key,
+      message: `The recorded ${key} rule cannot be checked automatically; confirm it with the provider.`,
+    });
+  }
+
   let status = "needs_review";
   if (failedCriteria.length) status = "not_eligible";
+  else if (hasUncheckableRule) status = "needs_review";
   else if (missingCriteria.length) status = "needs_more_information";
   else if (satisfiedCriteria.length) status = "eligible";
 
@@ -223,7 +309,9 @@ function matchScholarship(scholarship, profile) {
         ? "One or more recorded criteria do not match your profile."
         : status === "needs_more_information"
           ? "Add the missing profile information to complete this comparison."
-          : "The recorded criteria are incomplete or require confirmation.",
+          : missingCriteria.length
+            ? `Could not verify these recorded rules: ${missingCriteria.map((item) => item.field).join(", ")}. Confirm them with the provider.`
+            : "The recorded criteria are incomplete or require confirmation.",
     satisfiedCriteria,
     failedCriteria,
     missingCriteria,
@@ -820,6 +908,33 @@ export function createApp({
     if (amount !== undefined && amount !== null && (!Number.isFinite(Number(amount)) || Number(amount) < 0)) {
       throw new HttpError(400, "Benefit amount must be a non-negative number.");
     }
+    if (body.maxFamilyIncome !== undefined && body.maxFamilyIncome !== null && body.maxFamilyIncome !== ""
+      && (!Number.isFinite(Number(body.maxFamilyIncome)) || Number(body.maxFamilyIncome) < 0)) {
+      throw new HttpError(400, "Maximum family income must be a non-negative number.");
+    }
+
+    const educationLevels = Array.isArray(body.educationLevels) ? body.educationLevels : existing.educationLevels || [];
+    const courses = Array.isArray(body.courses) ? body.courses : existing.courses || [];
+    const states = Array.isArray(body.states) ? body.states : existing.states || [];
+    const criteria = {
+      ...(existing.criteria || existing.eligibilityCriteria || existing.eligibility_criteria || {}),
+      ...(body.criteria && typeof body.criteria === "object" && !Array.isArray(body.criteria) ? body.criteria : {}),
+    };
+    const syncCriteria = (field, aliases, key, value) => {
+      if (!Object.hasOwn(body, field)) return;
+      aliases.forEach((alias) => delete criteria[alias]);
+      if (value !== null && value !== undefined) criteria[key] = value;
+    };
+    syncCriteria("educationLevels", ["educationLevel", "educationLevels", "education_levels"], "educationLevels", educationLevels);
+    syncCriteria("courses", ["course", "courses"], "courses", courses);
+    syncCriteria("states", ["domicileState", "states", "state"], "states", states);
+    const maxFamilyIncome = body.maxFamilyIncome === undefined
+      ? existing.maxFamilyIncome
+      : body.maxFamilyIncome === null || body.maxFamilyIncome === ""
+        ? null
+        : Number(body.maxFamilyIncome);
+    syncCriteria("maxFamilyIncome", ["maxFamilyIncome", "annualFamilyIncomeMax", "incomeMax"], "maxFamilyIncome", maxFamilyIncome);
+
     const now = new Date().toISOString();
     const record = {
       ...existing,
@@ -829,9 +944,11 @@ export function createApp({
       provider,
       status,
       verificationStatus,
-      educationLevels: Array.isArray(body.educationLevels) ? body.educationLevels : existing.educationLevels || [],
-      courses: Array.isArray(body.courses) ? body.courses : existing.courses || [],
-      states: Array.isArray(body.states) ? body.states : existing.states || [],
+      educationLevels,
+      courses,
+      states,
+      criteria,
+      ...(body.maxFamilyIncome !== undefined || existing.maxFamilyIncome !== undefined ? { maxFamilyIncome } : {}),
       benefit: body.benefit === undefined ? existing.benefit || null : body.benefit,
       dates: body.dates === undefined
         ? { ...(existing.dates || {}), deadline: body.deadline || existing.dates?.deadline || existing.deadline || null }
