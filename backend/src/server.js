@@ -7,6 +7,9 @@ import { createFirestoreStore } from "./firestore.js";
 
 const SESSION_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_BODY_BYTES = 1024 * 1024;
+const LOGIN_MAX_FAILED_ATTEMPTS = 20;
+const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_TRACKED_KEYS = 10_000;
 const APPLICATION_STATUSES = new Set([
   "interested",
   "preparing_documents",
@@ -100,6 +103,21 @@ function validEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
+function normalizeComparableText(value) {
+  return String(value || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+function parseFamilyIncome(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().replace(/₹/g, "").replace(/,/g, "");
+  if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return null;
+  const income = Number(normalized);
+  return Number.isFinite(income) && income >= 0 ? income : null;
+}
+
 function isPublicRecord(record) {
   return record.status === "published" || record.status === "closed";
 }
@@ -149,16 +167,19 @@ function matchScholarship(scholarship, profile) {
   const failedCriteria = [];
   const missingCriteria = [];
   const checks = [
-    { key: "educationLevel", aliases: ["educationLevel", "educationLevels", "education_levels"] },
-    { key: "domicileState", aliases: ["domicileState", "states", "state"] },
-    { key: "course", aliases: ["course", "courses"] },
-    { key: "annualFamilyIncome", aliases: ["maxFamilyIncome", "annualFamilyIncomeMax", "incomeMax"] },
+    { key: "educationLevel", aliases: ["educationLevel", "educationLevels", "education_levels"], topLevel: ["educationLevels", "education_levels"] },
+    { key: "domicileState", aliases: ["domicileState", "states", "state"], topLevel: ["states"] },
+    { key: "course", aliases: ["course", "courses"], topLevel: ["courses"] },
+    { key: "annualFamilyIncome", aliases: ["maxFamilyIncome", "annualFamilyIncomeMax", "incomeMax"], topLevel: ["maxFamilyIncome", "annualFamilyIncomeMax", "incomeMax"] },
   ];
 
   for (const check of checks) {
-    const criterionKey = check.aliases.find((key) => criteria[key] !== undefined && criteria[key] !== null);
+    const criterionKey = check.aliases.find((key) => criteria[key] !== undefined && criteria[key] !== null)
+      || check.topLevel?.find((key) => scholarship[key] !== undefined && scholarship[key] !== null);
     if (!criterionKey) continue;
-    const expected = criteria[criterionKey];
+    const expected = criteria[criterionKey] !== undefined && criteria[criterionKey] !== null
+      ? criteria[criterionKey]
+      : scholarship[criterionKey];
     const actual = profile[check.key];
     if (actual === undefined || actual === null || String(actual).trim() === "") {
       missingCriteria.push({ field: check.key, message: "Add this detail to your profile to compare the recorded requirement." });
@@ -167,9 +188,11 @@ function matchScholarship(scholarship, profile) {
 
     const isIncome = check.key === "annualFamilyIncome";
     const values = Array.isArray(expected) ? expected : [expected];
+    const actualIncome = parseFamilyIncome(actual);
+    const expectedIncome = parseFamilyIncome(expected);
     const matched = isIncome
-      ? Number.isFinite(Number(actual)) && Number(actual) <= Number(expected)
-      : values.some((value) => String(actual).trim().toLowerCase() === String(value).trim().toLowerCase());
+      ? actualIncome !== null && expectedIncome !== null && actualIncome <= expectedIncome
+      : values.some((value) => normalizeComparableText(actual) === normalizeComparableText(value));
     const item = {
       field: check.key,
       message: isIncome ? `Recorded maximum: ${expected}.` : `Recorded requirement: ${values.join(", ")}.`,
@@ -236,6 +259,7 @@ export function createApp({
   verifyGoogleToken = (token) => getFirebaseAuth().verifyIdToken(token),
 } = {}) {
   if (!store) throw new Error("A Firestore-backed store is required.");
+  const loginAttempts = new Map();
   const configuredOrigins = (environment.FRONTEND_ORIGINS || "http://localhost:3000")
       .split(",")
       .map((origin) => origin.trim())
@@ -335,12 +359,33 @@ export function createApp({
     return { status: 201, body: { token, user: toUser({ id, ...user }) }, headers: authHeaders(token) };
   });
 
-  route("POST", /^\/auth\/login$/, async ({ body }) => {
+  route("POST", /^\/auth\/login$/, async ({ body, request }) => {
     const email = normalizeEmail(body.email);
+    const attemptKey = `${request.socket.remoteAddress || "unknown"}:${email || "invalid-email"}`;
+    const now = Date.now();
+    for (const [key, attempts] of loginAttempts) {
+      if (attempts.resetAt <= now) loginAttempts.delete(key);
+    }
+    const attempts = loginAttempts.get(attemptKey);
+    if (attempts && attempts.resetAt > now && attempts.count >= LOGIN_MAX_FAILED_ATTEMPTS) {
+      throw new HttpError(429, "Too many login attempts. Please wait before trying again.");
+    }
     const user = validEmail(email) ? await store.get("users", hashToken(email)) : null;
     if (!user || typeof body.password !== "string" || body.password.length > 1024 || !await verifyPassword(body.password, user.passwordHash)) {
+      const nextAttempts = {
+        count: (attempts?.count || 0) + 1,
+        resetAt: attempts?.resetAt || now + LOGIN_ATTEMPT_WINDOW_MS,
+      };
+      if (!attempts && loginAttempts.size >= LOGIN_MAX_TRACKED_KEYS) {
+        loginAttempts.delete(loginAttempts.keys().next().value);
+      }
+      loginAttempts.set(attemptKey, nextAttempts);
+      if (nextAttempts.count >= LOGIN_MAX_FAILED_ATTEMPTS) {
+        throw new HttpError(429, "Too many login attempts. Please wait before trying again.");
+      }
       throw new HttpError(401, "Email or password is incorrect.");
     }
+    loginAttempts.delete(attemptKey);
     const profile = await getProfile(store, user.id);
     const token = await issueSession(user.id);
     return { status: 200, body: { token, user: toUser(user, profile) }, headers: authHeaders(token) };
@@ -413,7 +458,10 @@ export function createApp({
   });
 
   route("POST", /^\/auth\/forgot-password$/, async () => {
-    throw new HttpError(503, "Password-reset email delivery is not configured for this service.");
+    return {
+      status: 202,
+      body: { ok: true, message: "If an account matches that email, password reset instructions will be sent." },
+    };
   });
 
   route("GET", /^\/scholarships$/, async ({ url }) => {
@@ -469,6 +517,16 @@ export function createApp({
     const next = { ...session.profile };
     for (const field of PROFILE_FIELDS) {
       if (body[field] !== undefined) {
+        if (field === "annualFamilyIncome") {
+          if (body[field] !== null && body[field] !== "") {
+            const income = parseFamilyIncome(body[field]);
+            if (income === null) throw new HttpError(400, "annualFamilyIncome must be a valid non-negative number.");
+            next[field] = String(income);
+          } else {
+            next[field] = "";
+          }
+          continue;
+        }
         if (typeof body[field] !== "string" && body[field] !== null) throw new HttpError(400, `${field} must be a string.`);
         next[field] = typeof body[field] === "string" ? body[field].trim().slice(0, 250) : "";
       }
@@ -570,10 +628,10 @@ export function createApp({
     if (typeof body.scholarshipId !== "string") throw new HttpError(400, "scholarshipId is required.");
     const scholarship = await findScholarship(store, body.scholarshipId);
     if (!scholarship || !isPublicRecord(scholarship)) throw new HttpError(404, "Scholarship not found.");
-    const status = body.status || "interested";
-    if (!validApplicationStatus(status)) throw new HttpError(400, "Application status is invalid.");
     const id = createApplicationId(session.user.id, body.scholarshipId);
     const existing = await store.get("applications", id);
+    const status = body.status !== undefined ? body.status : existing?.status || "interested";
+    if (!validApplicationStatus(status)) throw new HttpError(400, "Application status is invalid.");
     const now = new Date().toISOString();
     await store.set("applications", id, {
       userId: session.user.id,

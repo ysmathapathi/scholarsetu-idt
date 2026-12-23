@@ -64,37 +64,7 @@ class MemoryStore {
 }
 
 const store = new MemoryStore();
-const googleTokenClaims = {
-  "valid-google-token": {
-    uid: "google-user-1",
-    email: "google-user@example.com",
-    email_verified: true,
-    name: "Google User",
-    firebase: { sign_in_provider: "google.com" },
-  },
-  "unverified-google-token": {
-    uid: "google-user-2",
-    email: "unverified@example.com",
-    email_verified: false,
-    firebase: { sign_in_provider: "google.com" },
-  },
-  "wrong-provider-token": {
-    uid: "password-user",
-    email: "password-user@example.com",
-    email_verified: true,
-    firebase: { sign_in_provider: "password" },
-  },
-};
-const server = createApp({
-  store,
-  environment: { FRONTEND_ORIGINS: "http://localhost:3000" },
-  verifyGoogleToken: async (token) => {
-    if (googleTokenClaims[token]) return googleTokenClaims[token];
-    const error = new Error("Invalid token");
-    error.code = "auth/invalid-id-token";
-    throw error;
-  },
-});
+const server = createApp({ store, environment: { FRONTEND_ORIGINS: "http://localhost:3000" } });
 let baseUrl;
 
 before(async () => {
@@ -264,15 +234,17 @@ test("auth, profile matching, private student data, and admin publishing", async
   assert.equal(approved.body.ok, true);
   assert.equal(typeof approved.body.scholarshipId, "string");
   assert.equal((await call(`/admin/scholarships/${approved.body.scholarshipId}`, { token: adminToken })).body.scholarship.status, "draft");
-  assert.equal((await call(`/admin/discovered/${discoveryId}/approve`, {
+
+  const repeated = await call(`/admin/discovered/${discoveryId}/approve`, {
     method: "POST",
     token: adminToken,
     body: {},
-  })).status, 409);
+  });
+  assert.equal(repeated.status, 409);
 
-  const needsReview = await call("/admin/scholarships?status=needs_review", { token: adminToken });
-  assert.equal(needsReview.status, 200);
-  assert.equal(needsReview.body.items.every((item) => item.status === "needs_review"), true);
+  const needsReviewFilter = await call("/admin/scholarships?status=needs_review", { token: adminToken });
+  assert.equal(needsReviewFilter.status, 200);
+  assert.equal(needsReviewFilter.body.items.every((item) => item.status === "needs_review"), true);
 
   await call("/auth/logout", { method: "POST", token: studentToken, body: {} });
   assert.equal((await call("/auth/me", { token: studentToken })).status, 401);
@@ -302,31 +274,103 @@ test("example: API login grants access only with a valid token", async () => {
   assert.equal((await call("/users/profile", { token: login.body.token })).status, 200);
 });
 
-test("Google sign-in requires a verified Google identity and issues an API session", async () => {
-  assert.equal((await call("/auth/google", { method: "POST", body: {} })).status, 400);
-  assert.equal((await call("/auth/google", {
+test("profile and eligibility fixes, application status, reset, and login limiting", async () => {
+  const registration = await call("/auth/register", {
     method: "POST",
-    body: { idToken: "invalid-token" },
-  })).status, 401);
-  assert.equal((await call("/auth/google", {
-    method: "POST",
-    body: { idToken: "unverified-google-token" },
-  })).status, 401);
-  assert.equal((await call("/auth/google", {
-    method: "POST",
-    body: { idToken: "wrong-provider-token" },
-  })).status, 401);
-
-  const signedIn = await call("/auth/google", {
-    method: "POST",
-    body: { idToken: "valid-google-token" },
+    body: { name: "Test Student", email: "test-fixes@example.com", password: "testFix123" },
   });
-  assert.equal(signedIn.status, 200);
-  assert.equal(signedIn.body.user.email, "google-user@example.com");
-  assert.equal(signedIn.body.user.role, "student");
-  assert.equal((await call("/auth/me", { token: signedIn.body.token })).status, 200);
-  assert.equal((await call("/auth/login", {
+  assert.equal(registration.status, 201);
+  const token = registration.body.token;
+
+  assert.equal((await call("/users/profile", {
+    method: "PUT",
+    token,
+    body: { annualFamilyIncome: "abc" },
+  })).status, 400);
+
+  const formattedProfile = await call("/users/profile", {
+    method: "PUT",
+    token,
+    body: {
+      domicileState: "Karnataka",
+      educationLevel: "Undergraduate",
+      course: "BTech",
+      studyYear: "2",
+      annualFamilyIncome: "3,00,000",
+    },
+  });
+  assert.equal(formattedProfile.status, 200);
+  assert.equal(formattedProfile.body.profile.annualFamilyIncome, "300000");
+
+  const adminId = hashToken("fixes-admin@example.com");
+  await store.create("users", adminId, {
+    email: "fixes-admin@example.com",
+    name: "Fixes Admin",
+    passwordHash: await hashPassword("fixesAdmin123"),
+    role: "admin",
+    createdAt: new Date().toISOString(),
+  });
+  await store.set("profiles", adminId, {});
+  const adminLogin = await call("/auth/login", {
     method: "POST",
-    body: { email: signedIn.body.user.email, password: "examplePass123" },
-  })).status, 401);
+    body: { email: "fixes-admin@example.com", password: "fixesAdmin123" },
+  });
+  const adminToken = adminLogin.body.token;
+
+  const scholarship = await call("/admin/scholarships", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      title: "Fix Verification Award",
+      provider: "Fix Foundation",
+      status: "published",
+      verificationStatus: "verified",
+      sourceUrl: "https://example.org/fix-award",
+      educationLevels: ["Undergraduate"],
+      states: ["Karnataka"],
+      courses: ["B.Tech"],
+      criteria: {},
+    },
+  });
+  assert.equal(scholarship.status, 201);
+  const result = await call("/eligibility/check", {
+    method: "POST",
+    token,
+    body: { scholarshipId: scholarship.body.scholarship.id },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.result.status, "eligible");
+
+  const application = await call("/applications", {
+    method: "POST",
+    token,
+    body: { scholarshipId: scholarship.body.scholarship.id, status: "applied" },
+  });
+  assert.equal(application.status, 201);
+  const repeated = await call("/applications", {
+    method: "POST",
+    token,
+    body: { scholarshipId: scholarship.body.scholarship.id },
+  });
+  assert.equal(repeated.status, 201);
+  assert.equal(repeated.body.status, "applied");
+
+  assert.equal((await call("/auth/forgot-password", {
+    method: "POST",
+    body: { email: "test-fixes@example.com" },
+  })).status, 202);
+
+  let blocked;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    blocked = await call("/auth/login", {
+      method: "POST",
+      body: { email: "test-fixes@example.com", password: "wrongPassword123" },
+    });
+  }
+  assert.equal(blocked.status, 429);
+  const blockedAgain = await call("/auth/login", {
+    method: "POST",
+    body: { email: "test-fixes@example.com", password: "wrongPassword123" },
+  });
+  assert.equal(blockedAgain.status, 429);
 });

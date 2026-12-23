@@ -236,7 +236,7 @@ To connect a backend, define the repository Actions variable
 
 ## 12. Current Limitations
 
-- No backend API is included or configured for the public deployment.
+- Password-reset email delivery requires an external provider and is not yet configured.
 - Scholarship listings, profile data, authentication, saved items, and other
   service-backed workflows therefore cannot operate fully on the demo site.
 - No scholarship sample data is provided; this avoids presenting unverified

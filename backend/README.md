@@ -119,8 +119,8 @@ cookie. Tokens expire after seven days; logout revokes the active token.
 - `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/google`,
   `GET /api/auth/me`,
   `POST /api/auth/logout`
-- `POST /api/auth/forgot-password` (returns `503` until an email-delivery
-  integration is configured)
+- `POST /api/auth/forgot-password` (returns a privacy-preserving acknowledgement
+  until an email-delivery integration is configured)
 - `GET /api/scholarships`, `GET /api/scholarships/:id`
 - `GET|PUT /api/users/profile`, `GET /api/dashboard`
 - `GET /api/eligibility/results`, `POST /api/eligibility/check`
@@ -138,9 +138,11 @@ cookie. Tokens expire after seven days; logout revokes the active token.
   `GET /api/admin/audit`
 
 Eligibility comparisons are indicative only, not provider decisions.
-Password-reset email delivery, contact email delivery, scholarship ingestion,
-backups, data-retention policy, HTTPS, and production operational controls
-still need deployment configuration and review.
+Password-reset delivery still requires an email provider integration; the API
+returns a privacy-preserving response until that provider is configured.
+Contact email delivery, scholarship ingestion, backups, data-retention
+policy, HTTPS, and production operational controls still need deployment
+configuration and review.
 
 ## Tests
 

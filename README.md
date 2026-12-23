@@ -100,7 +100,8 @@ No sample scholarship records are bundled. When the API is unavailable, the UI s
 
 ## Known limitations
 
-- Firebase credentials are kept out of this repository. Login, registration, and password reset require the configured backend API.
+- Firebase credentials are kept out of this repository. Login and registration require the configured backend API.
+- Password-reset delivery requires an external email provider; the backend returns a privacy-preserving acknowledgement until it is configured.
 - Profile, eligibility, application tracker, notifications, contact, and admin actions require their suggested API endpoints.
 - The privacy page is explicitly a draft for product-owner and legal review.
 - Some advanced record fields and admin source/discovery actions require matching backend contracts before they can be fully enabled.
